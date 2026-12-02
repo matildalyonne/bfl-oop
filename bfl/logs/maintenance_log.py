@@ -10,6 +10,12 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
+from bfl.core.exceptions import ValidationError
+from bfl.core.validators import require_date, require_non_empty, require_non_negative
+from bfl.fleet import Vehicle
+from bfl.people import Mechanic
+from bfl.trips.route import require_whole_number
+
 from .log import Log
 
 
@@ -18,11 +24,70 @@ class MaintenanceLog(Log):
                  cost_amount: int, next_due_date: date, driver=None,
                  timestamp: datetime | None = None, log_id: int | None = None) -> None:
         super().__init__(logged_by=logged_by, timestamp=timestamp, log_id=log_id)
-        # TODO(#4): validate + store
-        raise NotImplementedError("TODO #4")
+        if not isinstance(vehicle, Vehicle):
+            raise ValidationError(
+                f"vehicle must be a Vehicle, got {type(vehicle).__name__}."
+            )
+        if not isinstance(mechanic, Mechanic):
+            raise ValidationError(
+                f"mechanic must be a Mechanic, got {type(mechanic).__name__}."
+            )
+
+        odometer = require_whole_number(odometer, "odometer")
+        odometer = require_non_negative(odometer, "odometer")
+        service_type = require_non_empty(service_type, "service type")
+        cost_amount = require_whole_number(cost_amount, "cost amount")
+        cost_amount = require_non_negative(cost_amount, "cost amount")
+        next_due_date = require_date(next_due_date, "next due date")
+
+        log_date = self.timestamp.date()
+        if next_due_date <= log_date:
+            raise ValidationError("Next due date must be after the log date.")
+
+        self._vehicle = vehicle
+        self._mechanic = mechanic
+        self._odometer = odometer
+        self._service_type = service_type
+        self._cost_amount = cost_amount
+        self._next_due_date = next_due_date
+        self._driver = driver
+
+        vehicle.set_next_maintenance_due(next_due_date)
+
+    @property
+    def vehicle(self) -> Vehicle:
+        return self._vehicle
+
+    @property
+    def mechanic(self) -> Mechanic:
+        return self._mechanic
+
+    @property
+    def odometer(self) -> int:
+        return self._odometer
+
+    @property
+    def service_type(self) -> str:
+        return self._service_type
+
+    @property
+    def cost_amount(self) -> int:
+        return self._cost_amount
+
+    @property
+    def next_due_date(self) -> date:
+        return self._next_due_date
+
+    @property
+    def driver(self):
+        return self._driver
 
     def cost(self) -> int:
-        raise NotImplementedError("TODO #4")
+        return self._cost_amount
 
     def describe(self) -> str:
-        raise NotImplementedError("TODO #4")
+        return (
+            f"{self._service_type} maintenance for {self._vehicle.number_plate} "
+            f"at {self._odometer} km; cost UGX {self._cost_amount:,}; "
+            f"next due {self._next_due_date.isoformat()}."
+        )
