@@ -1,19 +1,9 @@
-"""OWNER #6 - SYSTEM LAYER.  File: AuditEntry + AuditLog (append-only).
-
-RULES TO ENFORCE  [trg_audit_log_bu / trg_audit_log_bd]:
-  * AuditEntry is IMMUTABLE (frozen dataclass): audit_id, action, table, record_id, user_id, timestamp
-  * AuditLog subscribes to bfl.core.events.events via attach(); it builds an entry per Event
-  * AuditLog has NO way to edit or remove an entry: update() / delete() exist ONLY to raise IllegalStateError
-    (so the presentation can demonstrate it)
-  * entries() returns a TUPLE copy; helpers: by_table(), by_user(), deletions()  (mirror the v_audit_* views)
-"""
-from __future__ import annotations
-
+"""Append-only audit trail observing the shared domain event bus."""
 from dataclasses import dataclass
 from datetime import datetime
-
 from bfl.core.enums import AuditAction
-
+from bfl.core.events import events
+from bfl.core.exceptions import IllegalStateError
 
 @dataclass(frozen=True)
 class AuditEntry:
@@ -24,18 +14,26 @@ class AuditEntry:
     user_id: int | None
     timestamp: datetime
 
-
 class AuditLog:
-    def __init__(self) -> None:
-        raise NotImplementedError("TODO #6")
-
-    def attach(self, bus=None) -> None:
-        """Subscribe to the event bus (default: bfl.core.events.events)."""
-        raise NotImplementedError("TODO #6")
-
-    def entries(self) -> tuple: raise NotImplementedError("TODO #6")
-    def by_table(self, table: str) -> list: raise NotImplementedError("TODO #6")
-    def by_user(self, user_id: int) -> list: raise NotImplementedError("TODO #6")
-    def deletions(self) -> list: raise NotImplementedError("TODO #6")
-    def update(self, *args, **kwargs): raise NotImplementedError("TODO #6 -> raise IllegalStateError")
-    def delete(self, *args, **kwargs): raise NotImplementedError("TODO #6 -> raise IllegalStateError")
+    def __init__(self):
+        self._entries = []
+        self._next_id = 1
+        self._bus = None
+    def attach(self, bus=None):
+        bus = bus or events
+        if self._bus is bus:
+            return
+        if self._bus is not None:
+            self._bus.unsubscribe(self._record)
+        self._bus = bus
+        bus.subscribe(self._record)
+    def _record(self, event):
+        self._entries.append(AuditEntry(self._next_id, event.action, event.table,
+                                        event.record_id, event.user_id, event.timestamp))
+        self._next_id += 1
+    def entries(self): return tuple(self._entries)
+    def by_table(self, table): return [e for e in self._entries if e.table == table]
+    def by_user(self, user_id): return [e for e in self._entries if e.user_id == user_id]
+    def deletions(self): return [e for e in self._entries if e.action is AuditAction.DELETE]
+    def update(self, *args, **kwargs): raise IllegalStateError("Audit entries are immutable; updates are forbidden.")
+    def delete(self, *args, **kwargs): raise IllegalStateError("Audit entries are append-only; deletion is forbidden.")
